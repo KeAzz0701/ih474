@@ -34,6 +34,7 @@ h1{display:none}
 #needle{position:absolute;top:-4px;bottom:-4px;width:6px;margin-left:-3px;left:50%;background:#fff;border-radius:4px;box-shadow:0 0 18px #fff,0 0 4px #000;transition:left .06s linear,opacity .2s}
 .labels{display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin:4px 2px 8px}
 .labels span:nth-child(1){color:var(--chest)}.labels span:nth-child(2){color:var(--mix)}.labels span:nth-child(3){color:var(--head)}
+.sub{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;font-size:12px;color:var(--mute);margin:0 2px 8px}.sub i{height:6px;background:var(--line);border-radius:3px;overflow:hidden}.sub b{display:block;height:100%;width:0;background:var(--mix);transition:width .1s}#brb{background:var(--head)}
 .hist{position:relative;height:44px;background:var(--panel);border-radius:8px;margin-bottom:10px;overflow:hidden}
 .hist canvas{position:absolute;inset:0;width:100%;height:100%}
 .cap{display:none}
@@ -72,6 +73,7 @@ details li{margin:4px 0}
 
 <div class="meter" aria-hidden="true"><div class="z1"></div><div class="z2"></div><div class="z3"></div><span id="needle" style="opacity:.25"></span></div>
 <div class="labels"><span>地声</span><span>ミックス</span><span>裏声</span></div>
+<div class="sub"><span>響き</span><i><b id="ringb"></b></i><span>息もれ</span><i><b id="brb"></b></i></div>
 
 <div class="hist"><canvas id="hc"></canvas></div>
 <div class="cap">直近8秒の軌跡（上=裏声、下=地声）</div>
@@ -84,7 +86,7 @@ details li{margin:4px 0}
 <div class="sl">感度<input id="gate" type="range" min="0" max="100" value="50" aria-label="感度"><span id="gv">50</span></div>
 <div class="row"><label class="file">伴奏を読み込む<input id="song" type="file" accept="audio/*"></label></div>
 <audio id="player" controls hidden playsinline></audio>
-<p style="margin:4px 0">声はiPhone本体マイク、音楽はイヤホンで。Apple Musicが止まったら、開始後にコントロールセンターから再生し直す。ダメなら伴奏をここで再生。判定は倍音からの推定です。</p>
+<p style="margin:4px 0">声はiPhone本体マイク、音楽はイヤホンで。Apple Musicが止まったら、開始後にコントロールセンターから再生し直す。ダメなら伴奏をここで再生。ミックス判定＝換声点より上の音域で、中間の音色・明るい響き・息もれ少なめ。判定は推定です。</p>
 </details>
 </main>
 
@@ -122,23 +124,30 @@ function power(xw,f,sr){
 function feature(x,sr,f0){
   const N=x.length,xw=new Float32Array(N);
   for(let i=0;i<N;i++)xw[i]=x[i]*(0.5-0.5*Math.cos(2*Math.PI*i/(N-1)));
-  const X=[],Y=[];
-  for(let k=1;k<=12&&k*f0<5000;k++){
-    let m=0;for(const r of[-0.012,0,0.012])m=Math.max(m,power(xw,k*f0*(1+r),sr));
-    X.push(Math.log2(k));Y.push(10*Math.log10(m+1e-12));
+  const X=[],Y=[];let all=0,ring=0;
+  for(let k=1;k<=24&&k*f0<4200;k++){
+    let m=0;for(const r of[-0.012,0,0.012])m=Math.max(m,power(xw,k*f0*(1+r),sr));m+=1e-12;
+    all+=m;if(k*f0>=2000)ring+=m;
+    if(k<=12){X.push(Math.log2(k));Y.push(10*Math.log10(m))}
   }
   if(X.length<4)return null;
   const n=X.length,mx=X.reduce((a,b)=>a+b)/n,my=Y.reduce((a,b)=>a+b)/n;
   let sxy=0,sxx=0;for(let i=0;i<n;i++){sxy+=(X[i]-mx)*(Y[i]-my);sxx+=(X[i]-mx)**2}
-  return sxy/sxx;
+  return{slope:sxy/sxx,ring:10*Math.log10(ring/all+1e-9)};
 }
 const med=a=>{const b=[...a].sort((p,q)=>p-q);return b[b.length>>1]};
 const cl=v=>Math.max(0,Math.min(1,v));
-function toScore(v,f){
-  const t=cl((ref.chest-v)/(ref.chest-ref.head));
-  if(ref.fh/ref.fc<1.2)return t;
-  const p=cl(Math.log(f/ref.fc)/Math.log(ref.fh/ref.fc));
-  return 0.65*t+0.35*p;
+// ミックスの特徴：①換声点付近〜上の音域 ②地声と裏声の中間の音色 ③2〜4kHzの響き(明るさ) ④息もれが少ない
+let lastRing=0,lastClear=0;
+function toScore(v,f,conf){
+  const t=cl((ref.chest-v.slope)/(ref.chest-ref.head));
+  const p=ref.fh/ref.fc>1.2?Math.log(f/ref.fc)/Math.log(ref.fh/ref.fc):0.5;
+  const base=0.7*t+0.3*cl(p);
+  const ring=cl((v.ring+30)/20),clear=cl((conf-0.86)/0.11);
+  lastRing=ring;lastClear=clear;
+  const high=cl((p-0.25)/0.35);
+  const M=high*clear*(0.4+0.6*ring);
+  return base+(0.5-base)*M*0.85;
 }
 function fixOctave(f){
   if(fHist.length>=5){const m=med(fHist),r=f/m;
@@ -165,8 +174,8 @@ function tick(){
       const f=fixOctave(p.f);
       const v=feature(buf,ctx.sampleRate,f);
       if(v!==null){
-        if(calib){calib.vals.push(v);calib.fs.push(f)}
-        sHist.push(toScore(v,f));if(sHist.length>9)sHist.shift();
+        if(calib){calib.vals.push(v.slope);calib.fs.push(f)}
+        sHist.push(toScore(v,f,p.conf));$('ringb').style.width=(lastRing*100)+'%';$('brb').style.width=((1-lastClear)*100)+'%';if(sHist.length>9)sHist.shift();
         const sc=med(sHist);
         smooth=smooth===null?sc:smooth*0.75+sc*0.25;s=smooth;lastVoice=performance.now();
         $('note').textContent=noteName(f);$('hz').textContent=f.toFixed(0)+' Hz';
