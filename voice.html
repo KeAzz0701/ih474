@@ -84,7 +84,7 @@ details li{margin:4px 0}
 <div class="sl">感度<input id="gate" type="range" min="0" max="100" value="50" aria-label="感度"><span id="gv">50</span></div>
 <div class="row"><label class="file">伴奏を読み込む<input id="song" type="file" accept="audio/*"></label></div>
 <audio id="player" controls hidden playsinline></audio>
-<p style="margin:4px 0">声はiPhone本体マイク、音楽はイヤホンで。Apple Musicが止まる時は伴奏をここで再生。判定は倍音からの推定です。</p>
+<p style="margin:4px 0">声はiPhone本体マイク、音楽はイヤホンで。Apple Musicが止まったら、開始後にコントロールセンターから再生し直す。ダメなら伴奏をここで再生。判定は倍音からの推定です。</p>
 </details>
 </main>
 
@@ -197,10 +197,13 @@ new ResizeObserver(drawHist).observe(hc);
 
 async function start(){
   try{
+    const AS=navigator.audioSession;
+    try{if(AS)AS.type='ambient'}catch(e){}
     ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
     await ctx.resume();
-    const dev=$('dev').value;
-    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,...(dev?{deviceId:{exact:dev}}:{})}});
+    const dev=$('dev').value,opt={audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,...(dev?{deviceId:{exact:dev}}:{})}};
+    try{stream=await navigator.mediaDevices.getUserMedia(opt)}
+    catch(e){if(!AS||e.name==='NotAllowedError')throw e;AS.type='auto';stream=await navigator.mediaDevices.getUserMedia(opt)}
     src=ctx.createMediaStreamSource(stream);
     an=ctx.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize);
     src.connect(an);
