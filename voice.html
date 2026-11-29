@@ -34,7 +34,8 @@ h1{display:none}
 #needle{position:absolute;top:-4px;bottom:-4px;width:6px;margin-left:-3px;left:50%;background:#fff;border-radius:4px;box-shadow:0 0 18px #fff,0 0 4px #000;transition:left .06s linear,opacity .2s}
 .labels{display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin:4px 2px 8px}
 .labels span:nth-child(1){color:var(--chest)}.labels span:nth-child(2){color:var(--mix)}.labels span:nth-child(3){color:var(--head)}
-.sub{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;font-size:12px;color:var(--mute);margin:0 2px 8px}.sub i{height:6px;background:var(--line);border-radius:3px;overflow:hidden}.sub b{display:block;height:100%;width:0;background:var(--mix);transition:width .1s}#brb{background:var(--head)}
+.qa{font-size:13px;color:var(--mute)}.qa b{font-size:20px;color:var(--ink)}
+.sub{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;font-size:12px;color:var(--mute);margin:0 2px 8px}.sub i{height:6px;background:var(--line);border-radius:3px;overflow:hidden}.sub b{display:block;height:100%;width:0;background:var(--mix);transition:width .1s}#brb{background:var(--head)}#vibb{background:#c9a0ff}
 #prof{background:var(--panel);border-radius:10px;padding:8px 10px;margin-bottom:10px;font-size:13px}#prof table{width:100%;border-collapse:collapse}#prof th{color:var(--mute);font-weight:400;font-size:11px;text-align:right}#prof th:first-child,#prof td:first-child{text-align:left}#prof td{text-align:right;padding:3px 0;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700}#profn{margin:6px 0 0;color:var(--mute);font-size:12px}
 .hist{position:relative;height:44px;background:var(--panel);border-radius:8px;margin-bottom:10px;overflow:hidden}
 .hist canvas{position:absolute;inset:0;width:100%;height:100%}
@@ -68,13 +69,13 @@ details li{margin:4px 0}
 <h1>声区メーター — 地声 / ミックス / 裏声</h1>
 
 <div class="read">
-  <div id="reg">待機中</div>
+  <div><div id="reg">待機中</div><div class="qa">聴き映え <b id="qv">—</b></div></div>
   <div class="pitch"><span id="note">—</span><span id="hz">— Hz</span></div>
 </div>
 
 <div class="meter" aria-hidden="true"><div class="z1"></div><div class="z2"></div><div class="z3"></div><span id="needle" style="opacity:.25"></span></div>
 <div class="labels"><span>地声</span><span>ミックス</span><span>裏声</span></div>
-<div class="sub"><span>響き</span><i><b id="ringb"></b></i><span>息もれ</span><i><b id="brb"></b></i></div>
+<div class="sub"><span>響き</span><i><b id="ringb"></b></i><span>息もれ</span><i><b id="brb"></b></i><span>揺れ</span><i><b id="vibb"></b></i></div>
 
 <div class="hist"><canvas id="hc"></canvas></div>
 <div class="cap">直近8秒の軌跡（上=裏声、下=地声）</div>
@@ -92,7 +93,7 @@ details li{margin:4px 0}
 <div class="row"><label class="file">伴奏を読み込む<input id="song" type="file" accept="audio/*"></label></div>
 <audio id="player" controls hidden playsinline></audio>
 <button id="reset" style="width:100%;margin-top:6px">学習を消去</button>
-<p style="margin:4px 0">声はiPhone本体マイク、音楽はイヤホンで。Apple Musicが止まったら、開始後にコントロールセンターから再生し直す。ダメなら伴奏をここで再生。ミックス判定＝換声点より上の音域で、中間の音色・明るい響き・息もれ少なめ。判定は推定です。</p>
+<p style="margin:4px 0">声はiPhone本体マイク、音楽はイヤホンで。Apple Musicが止まったら、開始後にコントロールセンターから再生し直す。ダメなら伴奏をここで再生。ミックス＝地声と裏声の中間で、聴き映えが高い声。聴き映え＝2〜4kHzの響き45%＋整ったビブラート/安定30%＋息もれの少なさ25%。揺れ＝伸ばした音の安定・ビブラート。好みは人により違うので目安です。</p>
 </details>
 </main>
 
@@ -130,20 +131,38 @@ function power(xw,f,sr){
 function feature(x,sr,f0){
   const N=x.length,xw=new Float32Array(N);
   for(let i=0;i<N;i++)xw[i]=x[i]*(0.5-0.5*Math.cos(2*Math.PI*i/(N-1)));
-  const X=[],Y=[];let all=0,ring=0,d1=0,d2=0;
+  const X=[],Y=[];let all=0,ring=0,d1=0,d2=0,lo=0,hi=0;
   for(let k=1;k<=24&&k*f0<4200;k++){
     let m=0;for(const r of[-0.012,0,0.012])m=Math.max(m,power(xw,k*f0*(1+r),sr));m+=1e-12;
-    all+=m;if(k*f0>=2000)ring+=m;
+    all+=m;if(k*f0>=2000){ring+=m;hi=Math.max(hi,m)}else lo=Math.max(lo,m);
     if(k===1)d1=10*Math.log10(m);if(k===2)d2=10*Math.log10(m);
     if(k<=12){X.push(Math.log2(k));Y.push(10*Math.log10(m))}
   }
   if(X.length<4)return null;
   const n=X.length,mx=X.reduce((a,b)=>a+b)/n,my=Y.reduce((a,b)=>a+b)/n;
   let sxy=0,sxx=0;for(let i=0;i<n;i++){sxy+=(X[i]-mx)*(Y[i]-my);sxx+=(X[i]-mx)**2}
-  return{slope:sxy/sxx,ring:10*Math.log10(ring/all+1e-9),h1h2:d1-d2};
+  return{slope:sxy/sxx,ring:10*Math.log10(ring/all+1e-9),h1h2:d1-d2,spr:10*Math.log10((hi+1e-12)/(lo+1e-12))};
 }
 const med=a=>{const b=[...a].sort((p,q)=>p-q);return b[b.length>>1]};
 const cl=v=>Math.max(0,Math.min(1,v));
+// --- 聴き映え：研究で聴き手の評価と結びつく要素
+//  響き＝歌唱フォルマント(2〜4kHz)の強さ(SPR)、ビブラート/安定、息もれの少なさ
+let cHist=[],qS=null,qParts=[0,0,null];
+function vibrato(){ // 直近1秒の音高(セント)から揺れの速さと幅
+  if(cHist.length<24)return null;const n=cHist.length,xs=cHist.map((v,i)=>i),mx=(n-1)/2,my=cHist.reduce((a,b)=>a+b)/n;
+  let sxy=0,sxx=0;for(let i=0;i<n;i++){sxy+=(i-mx)*(cHist[i]-my);sxx+=(i-mx)**2}const sl=sxy/sxx;
+  if(Math.abs(sl*n)>150)return null; // 音が動いている最中は評価しない
+  const r=cHist.map((v,i)=>v-my-sl*(i-mx));const sd=Math.sqrt(r.reduce((a,b)=>a+b*b,0)/n);
+  let zc=0;for(let i=1;i<n;i++)if((r[i-1]<0)!==(r[i]<0))zc++;const rate=zc/2/(n/30);
+  if(sd<10)return 0.65;                       // まっすぐ伸ばせている
+  if(rate>=4.5&&rate<=7.5&&sd>=12&&sd<=80)return 1; // 整ったビブラート
+  return cl(1-(sd-10)/50)*0.5;                // 不規則な揺れ
+}
+function quality(v,conf){
+  const spr=cl((v.spr+30)/20),clear=cl((conf-0.86)/0.11),vb=vibrato();
+  qParts=[spr,clear,vb];
+  return vb===null?(0.6*spr+0.4*clear):(0.45*spr+0.25*clear+0.3*vb);
+}
 // --- 個人モデル：自分の地声/ミックス/裏声の録音から学習（k近傍法）
 const FW=[1,0.8,0.6,0.7,0.8];let model=null;
 function vec(v,f,conf){lastRing=cl((v.ring+30)/20);lastClear=cl((conf-0.86)/0.11);return[v.slope,v.ring,conf,Math.log2(f),v.h1h2]}
@@ -194,7 +213,11 @@ function tick(){
       const v=feature(buf,ctx.sampleRate,f);
       if(v!==null){
         const xv=vec(v,f,p.conf);if(calib)calib.vals.push(xv);
-        sHist.push(model?knnScore(xv):toScore(v,f,p.conf));$('ringb').style.width=(lastRing*100)+'%';$('brb').style.width=((1-lastClear)*100)+'%';if(sHist.length>9)sHist.shift();
+        sHist.push(model?knnScore(xv):toScore(v,f,p.conf));
+        cHist.push(1200*Math.log2(f/440));if(cHist.length>30)cHist.shift();
+        const q=quality(v,p.conf);qS=qS===null?q:qS*0.85+q*0.15;
+        $('ringb').style.width=(qParts[0]*100)+'%';$('brb').style.width=((1-qParts[1])*100)+'%';$('vibb').style.width=(qParts[2]===null?0:qParts[2]*100)+'%';
+        $('qv').textContent=Math.round(qS*100);if(sHist.length>9)sHist.shift();
         const sc=med(sHist);
         smooth=smooth===null?sc:smooth*0.75+sc*0.25;s=smooth;lastVoice=performance.now();
         $('note').textContent=noteName(f);$('hz').textContent=f.toFixed(0)+' Hz';
@@ -202,10 +225,12 @@ function tick(){
     }
   }
   if(s!==null){
-    const[z,c]=zone(s);$('reg').textContent=z;$('reg').style.color=c;
+    const Q=qS===null?0.5:qS;s=cl(0.5+(s-0.5)*(1+(1-Q)*1.2));
+    let[z,c]=zone(s);if(curZone===1&&Q<0.5){z='中間（響き不足）';c='var(--mute)'}
+    $('reg').textContent=z;$('reg').style.color=c;
     $('needle').style.left=(s*100)+'%';$('needle').style.opacity=1;
   }else if(performance.now()-lastVoice>400){
-    smooth=null;sHist=[];fHist=[];curZone=-1;$('needle').style.opacity=.25;$('reg').textContent='…';$('reg').style.color='var(--mute)';
+    smooth=null;sHist=[];fHist=[];cHist=[];curZone=-1;$('needle').style.opacity=.25;$('reg').textContent='…';$('reg').style.color='var(--mute)';
   }
   hist.push(s);if(hist.length>HN)hist.shift();
   drawHist();
