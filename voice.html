@@ -97,7 +97,7 @@ const NOTES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 let ctx,stream,src,an,buf,raf,running=false,smooth=null,lastVoice=0;
 const DEF={chest:-7,head:-16,fc:220,fh:520};let ref={...DEF};
 try{const s=JSON.parse(localStorage.getItem('vr-ref2'));if(s&&isFinite(s.chest)&&isFinite(s.head)&&isFinite(s.fc)&&isFinite(s.fh)&&s.chest-s.head>2)ref=s}catch(e){}
-let fHist=[],oct=0,sHist=[],curZone=-1,frame=0;
+let silent=0,reTimer=null,fHist=[],oct=0,sHist=[],curZone=-1,frame=0;
 const hist=[];const HN=120;
 let calib=null;
 
@@ -156,6 +156,7 @@ function tick(){
   raf=requestAnimationFrame(tick);if(++frame%2)return;
   an.getFloatTimeDomainData(buf);
   let rms=0;for(let i=0;i<buf.length;i++)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/buf.length);
+  if(rms<1e-7){if(++silent===60)reconnect('音が入っていません')}else silent=0;
   const g=+$('gate').value,thr=0.04*Math.pow(10,-g/40);
   let s=null;
   if(rms>thr){
@@ -204,10 +205,14 @@ async function start(){
     const dev=$('dev').value,opt={audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,...(dev?{deviceId:{exact:dev}}:{})}};
     try{stream=await navigator.mediaDevices.getUserMedia(opt)}
     catch(e){if(!AS||e.name==='NotAllowedError')throw e;AS.type='auto';stream=await navigator.mediaDevices.getUserMedia(opt)}
+    if(src)try{src.disconnect()}catch(e){}
     src=ctx.createMediaStreamSource(stream);
+    const tr=stream.getAudioTracks()[0];if(tr)tr.onended=()=>reconnect('マイクが切れました');
+    ctx.onstatechange=()=>{if(running&&ctx.state!=='running')ctx.resume().catch(()=>{})};
     an=ctx.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize);
     src.connect(an);
-    running=true;$('go').textContent='停止';$('go').classList.add('on');
+    if(running){cancelAnimationFrame(raf)}
+    running=true;silent=0;$('go').textContent='停止';$('go').classList.add('on');
     $('status').textContent=ref.chest!==DEF.chest?'調整済みの基準で判定中':'まず「自分の声で調整」がおすすめです';
     listDevices();tick();
   }catch(e){
@@ -220,6 +225,17 @@ function stop(){
   $('go').textContent='開始';$('go').classList.remove('on');$('reg').textContent='待機中';$('reg').style.color='';
   $('needle').style.opacity=.25;
 }
+async function reconnect(why){
+  if(!running||reTimer)return;
+  reTimer=setTimeout(async()=>{reTimer=null;if(!running)return;
+    if(stream)stream.getTracks().forEach(t=>{t.onended=null;t.stop()});
+    await listDevices();
+    $('status').textContent=why+'。マイクを切り替えます…';
+    await start();
+    if(running)$('status').textContent='マイクを切り替えました（'+($('dev').selectedOptions[0]?.textContent||'自動')+'）';
+  },600);
+}
+navigator.mediaDevices&&navigator.mediaDevices.addEventListener&&navigator.mediaDevices.addEventListener('devicechange',()=>reconnect('接続機器が変わりました'));
 async function listDevices(){
   try{
     const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
