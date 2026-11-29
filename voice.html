@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="声区メーター">
+<meta name="theme-color" content="#1b1420">
+<title>声区メーター</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 練習スタジオの計器。暗い部屋で一瞬で読める
+   IDEA: VUメーターの横バー。針が地声→裏声を行き来する
+   PICTURE: 3色ゾーンの太いバーと光る針、下に8秒の軌跡
+   COLOUR and TYPE: 夜の紫黒地、地声=朱、ミックス=金、裏声=水色 / Zen Kaku Gothic New
+   LAYOUT: 1カラム。読み取り→バー→軌跡→操作 */
+:root{--bg:#1b1420;--panel:#251b2c;--line:#3a2d44;--ink:#f4eef7;--mute:#a796b3;--chest:#ff6b3d;--mix:#f3c13a;--head:#7fd3ff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+main{max-width:420px;margin:0 auto;padding:max(env(safe-area-inset-top),16px) max(env(safe-area-inset-right),16px) max(env(safe-area-inset-bottom),24px) max(env(safe-area-inset-left),16px)}
+h1{display:none}
+.read{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+#reg{font-size:28px;font-weight:900;line-height:1.05;transition:color .15s}
+.pitch{text-align:right;color:var(--mute);font-size:13px;white-space:nowrap}
+#note{display:block;font-size:20px;font-weight:700;color:var(--ink);line-height:1.1}
+.meter{position:relative;height:36px;border-radius:10px;overflow:hidden;display:flex;box-shadow:inset 0 0 0 1px #0006}
+.meter div{flex:1}
+.z1{background:linear-gradient(90deg,#c2401c,var(--chest))}
+.z2{background:linear-gradient(90deg,#e09a2a,var(--mix),#e0b84a)}
+.z3{background:linear-gradient(90deg,#5fb6e6,var(--head))}
+#needle{position:absolute;top:-4px;bottom:-4px;width:6px;margin-left:-3px;left:50%;background:#fff;border-radius:4px;box-shadow:0 0 18px #fff,0 0 4px #000;transition:left .06s linear,opacity .2s}
+.labels{display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin:4px 2px 8px}
+.labels span:nth-child(1){color:var(--chest)}.labels span:nth-child(2){color:var(--mix)}.labels span:nth-child(3){color:var(--head)}
+.hist{position:relative;height:44px;background:var(--panel);border-radius:8px;margin-bottom:10px;overflow:hidden}
+.hist canvas{position:absolute;inset:0;width:100%;height:100%}
+.cap{display:none}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+button,select,label.file{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 16px;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:3px solid var(--mix);outline-offset:2px}
+#go{background:var(--ink);color:var(--bg);font-weight:900;border:0}
+#go.on{background:var(--chest);color:#fff}
+.row>*{flex:1 1 0}
+label.file{display:flex;align-items:center;justify-content:center}
+label.file input{display:none}
+audio{width:100%;margin:4px 0 12px}
+#status{min-height:1.2em;font-size:12px;color:var(--mix);margin:0 2px 12px}
+.sl{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);margin:8px 0}
+.sl input{flex:1;accent-color:var(--mix)}
+details{background:var(--panel);border-radius:10px;padding:8px 12px;font-size:13px;color:#d9cde2}
+summary{cursor:pointer;font-weight:700;color:var(--ink)}
+details li{margin:4px 0}
+.cal{position:fixed;inset:0;background:#1b1420ee;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;z-index:9}
+.cal.show{display:flex}
+.cal b{display:block;font-size:34px;font-weight:900;margin-bottom:8px}
+.cal p{color:var(--mute);margin:0 0 18px}
+#calbar{height:10px;background:var(--line);border-radius:5px;overflow:hidden;width:min(320px,80vw);margin:0 auto 18px}
+#calbar i{display:block;height:100%;width:0;background:var(--mix)}
+@media (prefers-reduced-motion:reduce){#needle{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>声区メーター — 地声 / ミックス / 裏声</h1>
+
+<div class="read">
+  <div id="reg">待機中</div>
+  <div class="pitch"><span id="note">—</span><span id="hz">— Hz</span></div>
+</div>
+
+<div class="meter" aria-hidden="true"><div class="z1"></div><div class="z2"></div><div class="z3"></div><span id="needle" style="opacity:.25"></span></div>
+<div class="labels"><span>地声</span><span>ミックス</span><span>裏声</span></div>
+
+<div class="hist"><canvas id="hc"></canvas></div>
+<div class="cap">直近8秒の軌跡（上=裏声、下=地声）</div>
+
+<div class="row"><button id="go">開始</button><button id="cal">調整</button></div>
+<div id="status"></div>
+<details>
+<summary>設定・注意</summary>
+<div class="sl">マイク<select id="dev" aria-label="入力マイク"><option value="">自動</option></select></div>
+<div class="sl">感度<input id="gate" type="range" min="0" max="100" value="50" aria-label="感度"><span id="gv">50</span></div>
+<div class="row"><label class="file">伴奏を読み込む<input id="song" type="file" accept="audio/*"></label></div>
+<audio id="player" controls hidden playsinline></audio>
+<p style="margin:4px 0">声はiPhone本体マイク、音楽はイヤホンで。Apple Musicが止まる時は伴奏をここで再生。判定は倍音からの推定です。</p>
+</details>
+</main>
+
+<div class="cal" id="calbox"><div><b id="calt">地声で「あー」</b><p id="calp">楽な高さで3秒のばしてください</p><div id="calbar"><i></i></div><button id="calgo">開始</button></div></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const NOTES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+let ctx,stream,src,an,buf,raf,running=false,smooth=null,lastVoice=0;
+const DEF={chest:-1,head:-14};let ref={...DEF};
+try{const s=JSON.parse(localStorage.getItem('vr-ref'));if(s&&isFinite(s.chest)&&isFinite(s.head)&&s.chest-s.head>2)ref=s}catch(e){}
+const hist=[];const HN=240;
+let calib=null;
+
+// --- 音高推定（YIN）
+function yin(x,sr){
+  const W=x.length>>1,tMin=Math.floor(sr/1100),tMax=Math.min(W-1,Math.floor(sr/70));
+  const d=new Float32Array(tMax+1);let run=0;d[0]=1;let best=-1;
+  for(let t=1;t<=tMax;t++){let s=0;for(let i=0;i<W;i++){const v=x[i]-x[i+t];s+=v*v}run+=s;d[t]=run?s*t/run:1}
+  for(let t=tMin;t<tMax;t++){if(d[t]<0.15){while(t+1<tMax&&d[t+1]<d[t])t++;best=t;break}}
+  if(best<0)return null;
+  const a=d[best-1],b=d[best],c=d[best+1],den=a-2*b+c;
+  const tt=den?best+0.5*(a-c)/den:best;
+  return{f:sr/tt,conf:1-b};
+}
+// --- 指定周波数のパワー（Goertzel、窓あり）
+function power(xw,f,sr){
+  const w=2*Math.PI*f/sr,c=2*Math.cos(w);let s1=0,s2=0;
+  for(let i=0;i<xw.length;i++){const s=xw[i]+c*s1-s2;s2=s1;s1=s}
+  return s1*s1+s2*s2-c*s1*s2;
+}
+// --- 声区の指標：高い=地声寄り、低い=裏声寄り
+function feature(x,sr,f0){
+  const N=x.length,xw=new Float32Array(N);
+  for(let i=0;i<N;i++)xw[i]=x[i]*(0.5-0.5*Math.cos(2*Math.PI*i/(N-1)));
+  const P=[];
+  for(let k=1;k<=8&&k*f0<5000;k++){
+    let m=0;for(const r of[-0.015,0,0.015])m=Math.max(m,power(xw,k*f0*(1+r),sr));P.push(m+1e-12);
+  }
+  if(P.length<3)return null;
+  const db=p=>10*Math.log10(p);
+  const h1h2=db(P[0])-db(P[1]);
+  const rich=db(P.slice(1).reduce((a,b)=>a+b,0))-db(P[0]);
+  return 0.5*rich-0.5*h1h2;
+}
+function toScore(v){return Math.max(0,Math.min(1,(ref.chest-v)/(ref.chest-ref.head)))}
+function zone(s){return s<0.36?['地声','var(--chest)']:s<0.64?['ミックス','var(--mix)']:['裏声','var(--head)']}
+function noteName(f){const n=Math.round(12*Math.log2(f/440))+69;return NOTES[n%12]+(Math.floor(n/12)-1)}
+
+function tick(){
+  an.getFloatTimeDomainData(buf);
+  let rms=0;for(let i=0;i<buf.length;i++)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/buf.length);
+  const g=+$('gate').value,thr=0.04*Math.pow(10,-g/40);
+  let s=null;
+  if(rms>thr){
+    const p=yin(buf,ctx.sampleRate);
+    if(p&&p.conf>0.8&&p.f>70&&p.f<1100){
+      const v=feature(buf,ctx.sampleRate,p.f);
+      if(v!==null){
+        if(calib)calib.vals.push(v);
+        const sc=toScore(v);
+        smooth=smooth===null?sc:smooth*0.7+sc*0.3;s=smooth;lastVoice=performance.now();
+        $('note').textContent=noteName(p.f);$('hz').textContent=p.f.toFixed(0)+' Hz';
+      }
+    }
+  }
+  if(s!==null){
+    const[z,c]=zone(s);$('reg').textContent=z;$('reg').style.color=c;
+    $('needle').style.left=(s*100)+'%';$('needle').style.opacity=1;
+  }else if(performance.now()-lastVoice>400){
+    smooth=null;$('needle').style.opacity=.25;$('reg').textContent='…';$('reg').style.color='var(--mute)';
+  }
+  hist.push(s);if(hist.length>HN)hist.shift();
+  drawHist();
+  raf=requestAnimationFrame(tick);
+}
+
+const hc=$('hc'),hx=hc.getContext('2d');
+function drawHist(){
+  const r=devicePixelRatio||1,W=hc.clientWidth,H=hc.clientHeight;
+  if(hc.width!==W*r||hc.height!==H*r){hc.width=W*r;hc.height=H*r}
+  hx.setTransform(r,0,0,r,0,0);hx.clearRect(0,0,W,H);
+  hx.fillStyle='#ffffff10';hx.fillRect(0,H*0.36,W,H*0.28);
+  const dx=W/HN,off=HN-hist.length;
+  for(let i=0;i<hist.length;i++){const s=hist[i];if(s===null)continue;
+    hx.fillStyle=s<0.36?'#ff6b3d':s<0.64?'#f3c13a':'#7fd3ff';
+    const y=H-s*H;hx.fillRect((i+off)*dx,y-3,Math.max(2,dx+0.5),6)}
+}
+new ResizeObserver(drawHist).observe(hc);
+
+async function start(){
+  try{
+    ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+    await ctx.resume();
+    const dev=$('dev').value;
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,...(dev?{deviceId:{exact:dev}}:{})}});
+    src=ctx.createMediaStreamSource(stream);
+    an=ctx.createAnalyser();an.fftSize=2048;buf=new Float32Array(an.fftSize);
+    src.connect(an);
+    running=true;$('go').textContent='停止';$('go').classList.add('on');
+    $('status').textContent=ref.chest!==DEF.chest?'調整済みの基準で判定中':'まず「自分の声で調整」がおすすめです';
+    listDevices();tick();
+  }catch(e){
+    $('status').textContent='マイクを使えません：'+(e.name==='NotAllowedError'?'許可されていません（設定 > Safari > マイク）':e.message);
+  }
+}
+function stop(){
+  running=false;cancelAnimationFrame(raf);
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  $('go').textContent='開始';$('go').classList.remove('on');$('reg').textContent='待機中';$('reg').style.color='';
+  $('needle').style.opacity=.25;
+}
+async function listDevices(){
+  try{
+    const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+    const sel=$('dev'),cur=sel.value;sel.innerHTML='<option value="">自動</option>';
+    ds.forEach((d,i)=>{const o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||('マイク'+(i+1));sel.appendChild(o)});
+    sel.value=cur;
+  }catch(e){}
+}
+$('go').onclick=()=>running?stop():start();
+$('dev').onchange=()=>{if(running){stop();start()}};
+$('gate').oninput=e=>$('gv').textContent=e.target.value;
+
+// --- キャリブレーション
+const steps=[['chest','地声で「あー」','楽な高さで3秒のばしてください'],['head','裏声で「ふー」','やわらかい裏声で3秒のばしてください']];
+let step=0,got={};
+$('cal').onclick=async()=>{if(!running)await start();if(!running)return;step=0;got={};showStep()};
+function showStep(){const[,t,p]=steps[step];$('calt').textContent=t;$('calp').textContent=p;$('calbar').firstChild.style.width='0';$('calgo').disabled=false;$('calgo').textContent='開始';$('calbox').classList.add('show')}
+$('calgo').onclick=()=>{
+  $('calgo').disabled=true;$('calgo').textContent='計測中…';calib={vals:[]};const t0=performance.now();
+  const iv=setInterval(()=>{const k=Math.min(1,(performance.now()-t0)/3000);$('calbar').firstChild.style.width=k*100+'%';
+    if(k>=1){clearInterval(iv);const v=calib.vals.sort((a,b)=>a-b);calib=null;
+      if(v.length<15){$('calp').textContent='声が拾えませんでした。もう少し大きく、もう一度';$('calgo').disabled=false;$('calgo').textContent='やり直す';return}
+      got[steps[step][0]]=v[v.length>>1];step++;
+      if(step<steps.length)showStep();else finish()}},50);
+};
+function finish(){
+  $('calbox').classList.remove('show');
+  if(got.chest-got.head>2){ref={chest:got.chest,head:got.head};try{localStorage.setItem('vr-ref',JSON.stringify(ref))}catch(e){}
+    $('status').textContent='調整しました（地声 '+got.chest.toFixed(1)+' / 裏声 '+got.head.toFixed(1)+'）';}
+  else $('status').textContent='地声と裏声の差が小さすぎました。はっきり出し分けて再調整してください';
+}
+
+// --- 伴奏再生（同じページで再生するとマイクと共存しやすい）
+$('song').onchange=e=>{const f=e.target.files[0];if(!f)return;const p=$('player');p.src=URL.createObjectURL(f);p.hidden=false;$('status').textContent='伴奏：'+f.name;};
+}
+</script>
+</body>
+</html>
