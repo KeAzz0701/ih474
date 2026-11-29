@@ -95,9 +95,10 @@ details li{margin:4px 0}
 const $=id=>document.getElementById(id);
 const NOTES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 let ctx,stream,src,an,buf,raf,running=false,smooth=null,lastVoice=0;
-const DEF={chest:-1,head:-14};let ref={...DEF};
-try{const s=JSON.parse(localStorage.getItem('vr-ref'));if(s&&isFinite(s.chest)&&isFinite(s.head)&&s.chest-s.head>2)ref=s}catch(e){}
-const hist=[];const HN=240;
+const DEF={chest:-7,head:-16,fc:220,fh:520};let ref={...DEF};
+try{const s=JSON.parse(localStorage.getItem('vr-ref2'));if(s&&isFinite(s.chest)&&isFinite(s.head)&&isFinite(s.fc)&&isFinite(s.fh)&&s.chest-s.head>2)ref=s}catch(e){}
+let fHist=[],oct=0,sHist=[],curZone=-1,frame=0;
+const hist=[];const HN=120;
 let calib=null;
 
 // --- 音高推定（YIN）
@@ -121,34 +122,53 @@ function power(xw,f,sr){
 function feature(x,sr,f0){
   const N=x.length,xw=new Float32Array(N);
   for(let i=0;i<N;i++)xw[i]=x[i]*(0.5-0.5*Math.cos(2*Math.PI*i/(N-1)));
-  const P=[];
-  for(let k=1;k<=8&&k*f0<5000;k++){
-    let m=0;for(const r of[-0.015,0,0.015])m=Math.max(m,power(xw,k*f0*(1+r),sr));P.push(m+1e-12);
+  const X=[],Y=[];
+  for(let k=1;k<=12&&k*f0<5000;k++){
+    let m=0;for(const r of[-0.012,0,0.012])m=Math.max(m,power(xw,k*f0*(1+r),sr));
+    X.push(Math.log2(k));Y.push(10*Math.log10(m+1e-12));
   }
-  if(P.length<3)return null;
-  const db=p=>10*Math.log10(p);
-  const h1h2=db(P[0])-db(P[1]);
-  const rich=db(P.slice(1).reduce((a,b)=>a+b,0))-db(P[0]);
-  return 0.5*rich-0.5*h1h2;
+  if(X.length<4)return null;
+  const n=X.length,mx=X.reduce((a,b)=>a+b)/n,my=Y.reduce((a,b)=>a+b)/n;
+  let sxy=0,sxx=0;for(let i=0;i<n;i++){sxy+=(X[i]-mx)*(Y[i]-my);sxx+=(X[i]-mx)**2}
+  return sxy/sxx;
 }
-function toScore(v){return Math.max(0,Math.min(1,(ref.chest-v)/(ref.chest-ref.head)))}
-function zone(s){return s<0.36?['地声','var(--chest)']:s<0.64?['ミックス','var(--mix)']:['裏声','var(--head)']}
+const med=a=>{const b=[...a].sort((p,q)=>p-q);return b[b.length>>1]};
+const cl=v=>Math.max(0,Math.min(1,v));
+function toScore(v,f){
+  const t=cl((ref.chest-v)/(ref.chest-ref.head));
+  if(ref.fh/ref.fc<1.2)return t;
+  const p=cl(Math.log(f/ref.fc)/Math.log(ref.fh/ref.fc));
+  return 0.65*t+0.35*p;
+}
+function fixOctave(f){
+  if(fHist.length>=5){const m=med(fHist),r=f/m;
+    if((r>1.8&&r<2.25)||(r>0.44&&r<0.56)){if(++oct<8)f=r>1?f/2:f*2;else oct=0}else oct=0}
+  fHist.push(f);if(fHist.length>15)fHist.shift();return f;
+}
+const ZN=[['地声','var(--chest)'],['ミックス','var(--mix)'],['裏声','var(--head)']];
+function zone(s){const raw=s<0.36?0:s<0.64?1:2;
+  if(curZone<0)curZone=raw;
+  else if(raw!==curZone){const b=raw>curZone?(curZone===0?0.36:0.64):(curZone===2?0.64:0.36);if(Math.abs(s-b)>0.06)curZone=raw}
+  return ZN[curZone]}
 function noteName(f){const n=Math.round(12*Math.log2(f/440))+69;return NOTES[n%12]+(Math.floor(n/12)-1)}
 
 function tick(){
+  raf=requestAnimationFrame(tick);if(++frame%2)return;
   an.getFloatTimeDomainData(buf);
   let rms=0;for(let i=0;i<buf.length;i++)rms+=buf[i]*buf[i];rms=Math.sqrt(rms/buf.length);
   const g=+$('gate').value,thr=0.04*Math.pow(10,-g/40);
   let s=null;
   if(rms>thr){
     const p=yin(buf,ctx.sampleRate);
-    if(p&&p.conf>0.8&&p.f>70&&p.f<1100){
-      const v=feature(buf,ctx.sampleRate,p.f);
+    if(p&&p.conf>0.85&&p.f>70&&p.f<1100){
+      const f=fixOctave(p.f);
+      const v=feature(buf,ctx.sampleRate,f);
       if(v!==null){
-        if(calib)calib.vals.push(v);
-        const sc=toScore(v);
-        smooth=smooth===null?sc:smooth*0.7+sc*0.3;s=smooth;lastVoice=performance.now();
-        $('note').textContent=noteName(p.f);$('hz').textContent=p.f.toFixed(0)+' Hz';
+        if(calib){calib.vals.push(v);calib.fs.push(f)}
+        sHist.push(toScore(v,f));if(sHist.length>9)sHist.shift();
+        const sc=med(sHist);
+        smooth=smooth===null?sc:smooth*0.75+sc*0.25;s=smooth;lastVoice=performance.now();
+        $('note').textContent=noteName(f);$('hz').textContent=f.toFixed(0)+' Hz';
       }
     }
   }
@@ -156,11 +176,10 @@ function tick(){
     const[z,c]=zone(s);$('reg').textContent=z;$('reg').style.color=c;
     $('needle').style.left=(s*100)+'%';$('needle').style.opacity=1;
   }else if(performance.now()-lastVoice>400){
-    smooth=null;$('needle').style.opacity=.25;$('reg').textContent='…';$('reg').style.color='var(--mute)';
+    smooth=null;sHist=[];fHist=[];curZone=-1;$('needle').style.opacity=.25;$('reg').textContent='…';$('reg').style.color='var(--mute)';
   }
   hist.push(s);if(hist.length>HN)hist.shift();
   drawHist();
-  raf=requestAnimationFrame(tick);
 }
 
 const hc=$('hc'),hx=hc.getContext('2d');
@@ -183,7 +202,7 @@ async function start(){
     const dev=$('dev').value;
     stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,...(dev?{deviceId:{exact:dev}}:{})}});
     src=ctx.createMediaStreamSource(stream);
-    an=ctx.createAnalyser();an.fftSize=2048;buf=new Float32Array(an.fftSize);
+    an=ctx.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize);
     src.connect(an);
     running=true;$('go').textContent='停止';$('go').classList.add('on');
     $('status').textContent=ref.chest!==DEF.chest?'調整済みの基準で判定中':'まず「自分の声で調整」がおすすめです';
@@ -211,22 +230,22 @@ $('dev').onchange=()=>{if(running){stop();start()}};
 $('gate').oninput=e=>$('gv').textContent=e.target.value;
 
 // --- キャリブレーション
-const steps=[['chest','地声で「あー」','楽な高さで3秒のばしてください'],['head','裏声で「ふー」','やわらかい裏声で3秒のばしてください']];
+const steps=[['chest','地声で「あー」','地声のまま、低め〜中くらいを5秒ゆっくり上下'],['head','裏声で「ほー」','裏声のまま、中〜高めを5秒ゆっくり上下']];
 let step=0,got={};
 $('cal').onclick=async()=>{if(!running)await start();if(!running)return;step=0;got={};showStep()};
 function showStep(){const[,t,p]=steps[step];$('calt').textContent=t;$('calp').textContent=p;$('calbar').firstChild.style.width='0';$('calgo').disabled=false;$('calgo').textContent='開始';$('calbox').classList.add('show')}
 $('calgo').onclick=()=>{
-  $('calgo').disabled=true;$('calgo').textContent='計測中…';calib={vals:[]};const t0=performance.now();
-  const iv=setInterval(()=>{const k=Math.min(1,(performance.now()-t0)/3000);$('calbar').firstChild.style.width=k*100+'%';
-    if(k>=1){clearInterval(iv);const v=calib.vals.sort((a,b)=>a-b);calib=null;
-      if(v.length<15){$('calp').textContent='声が拾えませんでした。もう少し大きく、もう一度';$('calgo').disabled=false;$('calgo').textContent='やり直す';return}
-      got[steps[step][0]]=v[v.length>>1];step++;
+  $('calgo').disabled=true;$('calgo').textContent='計測中…';calib={vals:[],fs:[]};fHist=[];const t0=performance.now();
+  const iv=setInterval(()=>{const k=Math.min(1,(performance.now()-t0)/5000);$('calbar').firstChild.style.width=k*100+'%';
+    if(k>=1){clearInterval(iv);const v=calib.vals,fs=calib.fs;calib=null;
+      if(v.length<20){$('calp').textContent='声が拾えませんでした。もう少し大きく、もう一度';$('calgo').disabled=false;$('calgo').textContent='やり直す';return}
+      got[steps[step][0]]=med(v);got[steps[step][0]+'F']=med(fs);step++;
       if(step<steps.length)showStep();else finish()}},50);
 };
 function finish(){
   $('calbox').classList.remove('show');
-  if(got.chest-got.head>2){ref={chest:got.chest,head:got.head};try{localStorage.setItem('vr-ref',JSON.stringify(ref))}catch(e){}
-    $('status').textContent='調整しました（地声 '+got.chest.toFixed(1)+' / 裏声 '+got.head.toFixed(1)+'）';}
+  if(got.chest-got.head>2){ref={chest:got.chest,head:got.head,fc:got.chestF,fh:got.headF};try{localStorage.setItem('vr-ref2',JSON.stringify(ref))}catch(e){}
+    $('status').textContent='調整しました（地声 '+got.chest.toFixed(1)+' / 裏声 '+got.head.toFixed(1)+' dB/oct）';}
   else $('status').textContent='地声と裏声の差が小さすぎました。はっきり出し分けて再調整してください';
 }
 
