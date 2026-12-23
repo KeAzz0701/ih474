@@ -17,7 +17,7 @@ self.addEventListener('fetch',e=>{const u=new URL(e.request.url),base=new URL(se
   let rel=decodeURIComponent(u.pathname.slice(base.pathname.length));if(rel.endsWith('/'))rel+='index.html';
   if(!DIRS.some(d=>rel.startsWith(d+'/')))return;
   e.respondWith((async()=>{const k=await getKey();
-    if(!k)return e.request.mode==='navigate'?Response.redirect(base.href+'?next='+encodeURIComponent(rel),302):new Response('ログインしてください',{status:401});
+    if(!k)return e.request.mode==='navigate'?Response.redirect(base.href+'?next='+encodeURIComponent(rel+u.search),302):new Response('ログインしてください',{status:401});
     const r=await fetch(base.href+'enc/'+await hex(rel),{cache:'no-cache'});if(!r.ok)return new Response('見つかりません',{status:404,headers:{'Content-Type':'text/plain; charset=utf-8'}});
-    const b=new Uint8Array(await r.arrayBuffer());let p;try{p=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},k,b.slice(12))}catch(_){await idb('del');KEY=null;return e.request.mode==='navigate'?Response.redirect(base.href+'?next='+encodeURIComponent(rel),302):new Response('合言葉が変わりました。ログインし直してください',{status:401})}
+    const b=new Uint8Array(await r.arrayBuffer());let p;try{p=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},k,b.slice(12))}catch(_){await idb('del');KEY=null;return e.request.mode==='navigate'?Response.redirect(base.href+'?next='+encodeURIComponent(rel+u.search),302):new Response('合言葉が変わりました。ログインし直してください',{status:401})}
     const ext=rel.split('.').pop().toLowerCase();return new Response(p,{headers:{'Content-Type':TYPES[ext]||'application/octet-stream'}})})())});
